@@ -25,7 +25,8 @@ void get_temperature_target(double* presence, double* absence);
 void set_temperature(double temperature);
 
 /**
- * Store current temperature
+ * Read current temperature
+ * Implement a min filter over a sliding window.
  * @param[out] temperature
  */
 void get_temperature(double* temperature);

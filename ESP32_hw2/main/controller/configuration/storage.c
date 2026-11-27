@@ -9,7 +9,18 @@ static time_t timestamp_offset_seconds = 0;
 static time_t initial_time_seconds = 0;
 static double target_temp_presence = 19;
 static double target_temp_absence = 17;
-static double current_temperature = 19;
+#define TEMPERATURE_ARRAY_SIZE 5
+static double current_temperature[TEMPERATURE_ARRAY_SIZE];
+static uint16_t current_temperature_write_pointer = TEMPERATURE_ARRAY_SIZE;
+
+static void current_temperature_init()
+{
+    for (uint16_t i = 0; i < TEMPERATURE_ARRAY_SIZE; i++)
+    {
+        current_temperature[i] = 999; // Santinelle
+    }
+    current_temperature_write_pointer = 0;
+}
 
 void set_temperature_target(double presence, double absence)
 {
@@ -30,12 +41,32 @@ void get_temperature_target(double* presence, double* absence)
 
 void set_temperature(double temperature)
 {
-    current_temperature = temperature;
+    if (current_temperature_write_pointer >= TEMPERATURE_ARRAY_SIZE)
+    {
+        current_temperature_init();
+    }
+    current_temperature[current_temperature_write_pointer] = temperature;
+    current_temperature_write_pointer =
+        (current_temperature_write_pointer + 1) % TEMPERATURE_ARRAY_SIZE;
 }
 
 void get_temperature(double* temperature)
 {
-    *temperature = current_temperature;
+    if (current_temperature_write_pointer >= TEMPERATURE_ARRAY_SIZE)
+    {
+        current_temperature_init();
+    }
+
+
+    // min-filter
+    *temperature = current_temperature[0];
+    for (uint16_t i = 1; i < TEMPERATURE_ARRAY_SIZE; i++)
+    {
+        if (current_temperature[i] < *temperature)
+        {
+            *temperature = current_temperature[i];
+        }
+    }
 }
 
 /*
