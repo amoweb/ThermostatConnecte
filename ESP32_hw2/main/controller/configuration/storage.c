@@ -55,6 +55,7 @@ void get_temperature(double* temperature)
     if (current_temperature_write_pointer >= TEMPERATURE_ARRAY_SIZE)
     {
         current_temperature_init();
+        *temperature = target_temp_presence;
     }
 
 
