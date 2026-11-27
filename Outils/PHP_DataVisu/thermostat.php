@@ -62,9 +62,6 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 
-// Small constant-time delay before checking the key to reduce timing side-channels.
-usleep((int) $config['key_delay_ms'] * 1000);
-
 $providedKey = $_SERVER['HTTP_X_API_KEY'] ?? '';
 $expectedKey = (string) $config['api_key'];
 
@@ -84,6 +81,15 @@ if ($vector === '') {
     echo json_encode(['error' => 'Missing "hist" parameter']);
     exit;
 }
+
+if (strlen($vector) > 5000)
+{
+    header('Content-Type: application/json');
+    echo json_encode(['error' => 'Vector too long']);
+    exit;
+}
+
+
 
 // ---------------------------------------------------------------------------
 // 2. Parse vector into tuples (temperature, hour, minute, heating)

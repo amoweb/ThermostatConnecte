@@ -77,31 +77,45 @@ void register_get_endpoint(httpd_handle_t server, char* uri, const char* (*fun_p
 /* An HTTP POST handler */
 static esp_err_t http_post_handler(httpd_req_t *req)
 {
-    char fullBuf[MAX_RECV_POST_SIZE_BYTE];
+    /* +1: fullBuf must always keep room for the terminating NUL. */
+    char fullBuf[MAX_RECV_POST_SIZE_BYTE + 1];
     char buf[MAX_RECV_POST_SIZE_BYTE/4];
-    int ret, remaining = req->content_len;
 
-    if(remaining > MAX_RECV_POST_SIZE_BYTE) {
-        return ESP_FAIL;
+    /* An empty body would leave fullBuf uninitialised, and an oversized one
+     * cannot be stored: reject both instead of truncating silently. */
+    if (req->content_len == 0 || req->content_len > MAX_RECV_POST_SIZE_BYTE) {
+        httpd_resp_set_status(req, "413 Payload Too Large");
+        httpd_resp_set_hdr(req, "Connection", "close");
+        httpd_resp_send(req, "Payload too large", HTTPD_RESP_USE_STRLEN);
+        return ESP_OK;
     }
 
-    unsigned int pos = 0;
+    size_t remaining = req->content_len;
+    size_t pos = 0;
+
     while (remaining > 0) {
+        const size_t to_read = remaining < sizeof(buf) ? remaining : sizeof(buf);
+
         /* Read the data for the request */
-        if ((ret = httpd_req_recv(req, buf,
-                        MIN(remaining, sizeof(buf)))) <= 0) {
+        int ret = httpd_req_recv(req, buf, to_read);
+        if (ret <= 0) {
             if (ret == HTTPD_SOCK_ERR_TIMEOUT) {
                 /* Retry receiving if timeout occurred */
                 continue;
             }
             return ESP_FAIL;
         }
+        if ((size_t)ret > to_read) {
+            /* The amount received can never exceed what was requested. */
+            return ESP_FAIL;
+        }
 
-        memcpy(&fullBuf[pos], buf, ret);
-        fullBuf[pos + ret] = 0;
+        /* pos + ret <= content_len <= MAX_RECV_POST_SIZE_BYTE, and fullBuf has
+         * MAX_RECV_POST_SIZE_BYTE + 1 bytes: the copy always stays in bounds. */
+        memcpy(&fullBuf[pos], buf, (size_t)ret);
 
-        remaining -= ret;
-        pos += ret;
+        remaining -= (size_t)ret;
+        pos += (size_t)ret;
 
         /* Log data received */
         ESP_LOGI(TAG, "=========== RECEIVED DATA ==========");
@@ -109,13 +123,17 @@ static esp_err_t http_post_handler(httpd_req_t *req)
         ESP_LOGI(TAG, "====================================");
     }
 
+    /* Single terminator, written once and always inside the buffer. Doing it
+     * per chunk used to write fullBuf[1024] for a 1024-byte body (off-by-one). */
+    fullBuf[pos] = '\0';
+
     struct post_endpoint* f = (struct post_endpoint*)req->user_ctx;
     f->fun_ptr(f->uri, fullBuf);
 
     // End response
     httpd_resp_set_status(req, "301 Moved Permanently");
     httpd_resp_set_hdr(req, "Location", "/");
-    
+
     char* resp_str = "";
     httpd_resp_send(req, resp_str, strlen(resp_str));
     return ESP_OK;

@@ -106,6 +106,8 @@
   var DAY_MS = 86400000;
   var MAX_SPAN_DAYS = 92;        // hard cap: 3 months at a time
   var MIN_ZOOM_MS = 15 * 60000; // chart zoom-in limit
+  var KEY_STORAGE = 'thermostat.readApiKey';
+  var apiKey = sessionStorage.getItem(KEY_STORAGE) || '';
 
   var chart = null;
   var domainStart = 0;  // local midnight of the oldest sample (epoch ms)
@@ -156,6 +158,36 @@
     statusEl.className = isError ? 'error' : '';
   }
 
+  // Ask for the read API key once per browser session and remember it.
+  function askApiKey() {
+    var key = window.prompt('Read API key');
+    if (key === null) return false;
+    key = key.trim();
+    if (!key) return false;
+    apiKey = key;
+    sessionStorage.setItem(KEY_STORAGE, key);
+    return true;
+  }
+
+  function forgetApiKey() {
+    apiKey = '';
+    sessionStorage.removeItem(KEY_STORAGE);
+  }
+
+  // Fetch a data.php endpoint, sending the key in the X-API-Key header.
+  function dataFetch(url) {
+    return fetch(url, { headers: { 'X-API-Key': apiKey } })
+      .then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (payload) {
+          if (!r.ok || (payload && payload.error)) {
+            if (r.status === 401) forgetApiKey();
+            throw new Error((payload && payload.error) ? payload.error : 'HTTP ' + r.status);
+          }
+          return payload;
+        });
+      });
+  }
+
   // ---- period bar ----
   function updateBar() {
     var a = +rA.value, b = +rB.value;
@@ -192,19 +224,15 @@
     var from = windowFrom(), to = windowTo();
     var token = ++loadToken;
     setStatus('Loading…');
-    fetch('data.php?from=' + from + '&to=' + to)
-      .then(function (r) {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.json();
-      })
+    dataFetch('data.php?from=' + from + '&to=' + to)
       .then(function (payload) {
         if (token !== loadToken) return;
-        if (payload.error) throw new Error(payload.error);
         render(payload);
       })
       .catch(function (err) {
         if (token !== loadToken) return;
         setStatus('Error: ' + err.message, true);
+        window.alert('Error: ' + err.message);
       });
   }
 
@@ -435,13 +463,12 @@
 
   // ---- boot ----
   function boot() {
-    fetch('data.php')
-      .then(function (r) {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.json();
-      })
+    if (!apiKey && !askApiKey()) {
+      setStatus('API key required', true);
+      return;
+    }
+    dataFetch('data.php')
       .then(function (meta) {
-        if (meta.error) throw new Error(meta.error);
         if (meta.min == null || meta.max == null) {
           setStatus('No data recorded yet.');
           return;
@@ -464,6 +491,7 @@
       })
       .catch(function (err) {
         setStatus('Cannot load data: ' + err.message, true);
+        window.alert('Cannot load data: ' + err.message);
       });
   }
 

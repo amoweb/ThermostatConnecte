@@ -2,10 +2,13 @@
 /**
  * data.php
  *
- * Read-only JSON API used by the visualization page (index.html).
+ * Read-only JSON API used by the visualization page (index.php).
  *
  * The samples are stored in monthly CSV files (see thermostat.php):
  *   data/thermostat_YYYY-MM.csv with columns: timestamp (GMT), temperature, heating
+ *
+ * Authentication requires the read key from config.php ('read_api_key'), sent
+ * in the X-API-Key header.
  *
  * Endpoints (GET only, JSON responses):
  *
@@ -47,13 +50,28 @@ $config = require $configPath;
 if (empty($config['data_dir'])) {
     fail(500, "Missing configuration key: data_dir");
 }
+if (!array_key_exists('read_api_key', $config)) {
+    fail(500, "Missing configuration key: read_api_key");
+}
 $dataDir = (string) $config['data_dir'];
+$expectedKey = (string) $config['read_api_key'];
+if ($expectedKey === '') {
+    fail(500, 'Read API key not configured');
+}
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
     fail(405, 'Only GET requests are allowed');
+}
+
+// ---------------------------------------------------------------------------
+// Authenticate via the X-API-Key header.
+// ---------------------------------------------------------------------------
+$providedKey = (string) ($_SERVER['HTTP_X_API_KEY'] ?? '');
+if (!hash_equals($expectedKey, $providedKey)) {
+    fail(401, 'Invalid or missing API key');
 }
 
 /**

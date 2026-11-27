@@ -1,5 +1,6 @@
 #include <time.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "storage.h"
 #include <stdbool.h>
 #include <string.h>
@@ -90,20 +91,42 @@ void get_presence_array(char* str)
 
 void set_presence_array_from_string(const char* data)
 {
-    char* p = (char*)&data[4];
+    if(data == NULL) {
+        return;
+    }
+
+    const size_t len = strlen(data);
+    if(len < 4) {
+        return;
+    }
+
+    const char* const end = data + len;
+    const char* p = data + 4;               /* skips "h0a=" */
 
     for(unsigned int d=0; d<7; d++) {
         for(unsigned int i=0; i<2; i++) {
             for(unsigned int c=0; c<4; c++) {
 
-                long value = strtol(p, &p, 10);
-                p = &p[5];
+                char* next = NULL;
+                const long value = strtol(p, &next, 10);
+                if(next > end) {
+                    return;
+                }
+
+                if(value < 0 || value > 60) {
+                    return;
+                }
 
                 switch(c) {
-                    case 0: presence_array[d][i].start_hour = value; break;
-                    case 1: presence_array[d][i].start_minute = value; break;
-                    case 2: presence_array[d][i].end_hour = value; break;
-                    case 3: presence_array[d][i].end_minute = value; break;
+                    case 0: presence_array[d][i].start_hour = (uint8_t)value; break;
+                    case 1: presence_array[d][i].start_minute = (uint8_t)value; break;
+                    case 2: presence_array[d][i].end_hour = (uint8_t)value; break;
+                    case 3: presence_array[d][i].end_minute = (uint8_t)value; break;
+                }
+
+                p = next + 5;               /* "&m0a=" ... */
+                if(p >= end) {
+                    return;
                 }
             }
         }

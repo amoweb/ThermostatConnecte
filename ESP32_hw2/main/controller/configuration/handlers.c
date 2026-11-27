@@ -1,4 +1,6 @@
+#include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../../device/LED/LED.h"
@@ -11,16 +13,103 @@
 #include "../../config.h"
 #include "../../device/RFM12/include/RFM12.h"
 
+/*
+ * Return the value of a "name=value" field in an application/x-www-form-urlencoded
+ * body, or NULL when the field is absent.
+ *
+ * The body is NUL-terminated (guaranteed by http_post_handler). A match is only
+ * accepted at the beginning of a field (start of string or right after '&'), so
+ * "xtmptargetname=..." can never be taken for "tmptargetname".
+ */
+static const char* form_value(const char* data, const char* name)
+{
+    if(data == NULL || name == NULL) {
+        return NULL;
+    }
+
+    const size_t nameLen = strlen(name);
+    const char* field = data;
+
+    while(field != NULL && *field != '\0') {
+        if(strncmp(field, name, nameLen) == 0 && field[nameLen] == '=') {
+            return field + nameLen + 1;
+        }
+        field = strchr(field, '&');
+        if(field != NULL) {
+            field++;
+        }
+    }
+
+    return NULL;
+}
+
+/*
+ * Parse a numeric field and check it against [min, max].
+ * Returns false (and leaves *out untouched) when the field is missing,
+ * not convertible, or out of range. NaN and +/-inf are rejected because the
+ * range comparison is always false for them.
+ */
+static bool parse_double_field(const char* data, const char* name, double min, double max, double* out)
+{
+    const char* value = form_value(data, name);
+    if(value == NULL || out == NULL) {
+        return false;
+    }
+
+    char* end = NULL;
+    const double parsed = strtod(value, &end);
+    if(end == value) {
+        return false;
+    }
+    if(!(parsed >= min && parsed <= max)) {
+        return false;
+    }
+
+    *out = parsed;
+    return true;
+}
+
+/*
+ * Parse an unsigned integer field and check it against [min, max].
+ * Returns false (and leaves *out untouched) on missing/invalid input.
+ */
+static bool parse_uint_field(const char* data, const char* name, unsigned int min, unsigned int max, unsigned int* out)
+{
+    const char* value = form_value(data, name);
+    if(value == NULL || out == NULL) {
+        return false;
+    }
+
+    char* end = NULL;
+    const long parsed = strtol(value, &end, 10);
+    if(end == value) {
+        return false;
+    }
+    if(parsed < (long)min || parsed > (long)max) {
+        return false;
+    }
+
+    *out = (unsigned int)parsed;
+    return true;
+}
+
 void http_post_handler_time_date(const char* uri, const char* data)
 {
+    if(data == NULL) {
+        return;
+    }
+
     printf("POST %s : %s\n", uri, data);
 
-    struct time t;
-
-    const char* string = strstr(data, "day=");
-
     unsigned int day, hour, minute;
-    sscanf(string, "day=%d&hour=%d&minute=%d", &day, &hour, &minute);
+    if(!parse_uint_field(data, "day", 0, 6, &day)
+        || !parse_uint_field(data, "hour", 0, 23, &hour)
+        || !parse_uint_field(data, "minute", 0, 59, &minute)) {
+        printf("POST %s : parametres invalides, mise a l'heure ignoree\n", uri);
+        return;
+    }
+
+    struct time t;
     t.day = (char)day;
     t.hour = (char)hour;
     t.minute = (char)minute;
@@ -33,9 +122,17 @@ void http_post_handler_time_date(const char* uri, const char* data)
 void http_post_handler_heat(const char* uri, const char* data)
 {
     // tmptargetname=20
+    if(data == NULL) {
+        return;
+    }
+
     printf("POST %s : %s\n", uri, data);
 
-    double target_temperature = strtod(&data[14], NULL);
+    double target_temperature;
+    if(!parse_double_field(data, "tmptargetname", -50.0, 100.0, &target_temperature)) {
+        printf("POST %s : consigne invalide, ignoree\n", uri);
+        return;
+    }
 
     printf("Chauffe immédiate : %f\n", target_temperature);
 
@@ -44,13 +141,21 @@ void http_post_handler_heat(const char* uri, const char* data)
 
 void http_post_handler_temperature(const char* uri, const char* data)
 {
+    if(data == NULL) {
+        return;
+    }
+
     printf("POST %s : %s\n", uri, data);
 
     // tmptargetpresencename=19&tmptargetabsencename=17
 
-    char* p = NULL;
-    double target_temperature_presence = strtod(&data[22], &p);
-    double target_temperature_absence = strtod(&p[22], &p);
+    double target_temperature_presence;
+    double target_temperature_absence;
+    if(!parse_double_field(data, "tmptargetpresencename", -50.0, 100.0, &target_temperature_presence)
+        || !parse_double_field(data, "tmptargetabsencename", -50.0, 100.0, &target_temperature_absence)) {
+        printf("POST %s : consignes invalides, ignorees\n", uri);
+        return;
+    }
 
     printf("Consigne presence: %f\n", target_temperature_presence);
     printf("Consigne absence: %f\n", target_temperature_absence);
@@ -60,6 +165,10 @@ void http_post_handler_temperature(const char* uri, const char* data)
 
 void http_post_handler_presence(const char* uri, const char* data)
 {
+    if(data == NULL) {
+        return;
+    }
+
     printf("POST %s : %s\n", uri, data);
 
     set_presence_array_from_string(data);
@@ -188,10 +297,22 @@ const char* http_get_handler(const char* uri)
 
             for(int i=0; i<sizePart; i++) {
                 stats_record_s* p = &part[i];
-                pos += sprintf(&str[pos], "%.2f,%d,%d,%d,", p->temperature,p->time.hour,p->time.minute,p->heat);
-                if(pos > RESPONSE_BUFFER_SIZE - 20) {
+
+                /* snprintf instead of sprintf: the old code wrote the record
+                 * first and only checked the remaining space afterwards, so a
+                 * long series could overflow str by a few bytes. */
+                const int room = (int)RESPONSE_BUFFER_SIZE - (int)pos;
+                if(room <= 1) {
                     return str;
                 }
+                const int written = snprintf(&str[pos], (size_t)room,
+                        "%.2f,%d,%d,%d,", p->temperature, p->time.hour, p->time.minute, p->heat);
+                if(written < 0 || written >= room) {
+                    /* Not enough room for this record: keep what fits. */
+                    str[pos] = 0;
+                    return str;
+                }
+                pos += (unsigned int)written;
             }
         }
     } else if(strcmp(uri, "/presence") == 0) {
@@ -212,21 +333,23 @@ const char* http_get_handler(const char* uri)
 
         // Read file
         const unsigned int chunkSizeBytes = 32;
-        unsigned int readSize = 0;
-        char* buffer = str;
+        size_t pos = 0;
+        size_t readSize = 0;
         do {
-            readSize = fread(buffer, 1, chunkSizeBytes, f);
-
-            if(buffer - str + chunkSizeBytes > RESPONSE_BUFFER_SIZE) {
+            /* Keep one byte for the terminating NUL and check the bounds
+             * *before* reading: the old version wrote a whole chunk and only
+             * checked afterwards, overflowing str by up to 31 bytes. */
+            const size_t room = RESPONSE_BUFFER_SIZE - 1 - pos;
+            if(room == 0) {
                 printf("File too long.");
                 break;
             }
-
-            buffer = buffer + chunkSizeBytes;
-
+            const size_t toRead = room < chunkSizeBytes ? room : chunkSizeBytes;
+            readSize = fread(&str[pos], 1, toRead, f);
+            pos += readSize;
         } while(readSize == chunkSizeBytes);
 
-        *buffer = 0;
+        str[pos] = 0;
 
         fclose(f);
 
