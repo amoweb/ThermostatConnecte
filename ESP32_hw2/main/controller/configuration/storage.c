@@ -15,11 +15,13 @@ static uint16_t current_temperature_write_pointer = TEMPERATURE_ARRAY_SIZE;
 
 static void current_temperature_init()
 {
-    for (uint16_t i = 0; i < TEMPERATURE_ARRAY_SIZE; i++)
+    for (uint16_t i = 1; i < TEMPERATURE_ARRAY_SIZE; i++)
     {
-        current_temperature[i] = 999; // Santinelle
+        current_temperature[i] = 999;
     }
-    current_temperature_write_pointer = 0;
+
+    current_temperature[0] = target_temp_presence;
+    current_temperature_write_pointer = 0; // on va en premier écraser la valeur initiale target_temp_presence
 }
 
 void set_temperature_target(double presence, double absence)
@@ -55,9 +57,7 @@ void get_temperature(double* temperature)
     if (current_temperature_write_pointer >= TEMPERATURE_ARRAY_SIZE)
     {
         current_temperature_init();
-        *temperature = target_temp_presence;
     }
-
 
     // min-filter
     *temperature = current_temperature[0];
