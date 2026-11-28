@@ -77,6 +77,11 @@ void get_temperature(double* temperature)
  */
 presence_s presence_array[7][2];
 
+/* A slot set to PRESENCE_NONE is disabled. The value is exposed by
+ * get_presence_array() and echoed back by the web form, so the parser must
+ * accept it instead of treating it as an out-of-range hour/minute. */
+#define PRESENCE_NONE 99
+
 void init_presence_array() {
     for(unsigned int d=0; d<5; d++) {
         presence_array[d][0].start_hour = 7;
@@ -90,15 +95,15 @@ void init_presence_array() {
         presence_array[d][1].end_minute = 00;
     }
     for(unsigned int d=5; d<7; d++) {
-        presence_array[d][0].start_hour = 99;
-        presence_array[d][0].start_minute = 99;
-        presence_array[d][0].end_hour = 99;
-        presence_array[d][0].end_minute = 99;
+        presence_array[d][0].start_hour = PRESENCE_NONE;
+        presence_array[d][0].start_minute = PRESENCE_NONE;
+        presence_array[d][0].end_hour = PRESENCE_NONE;
+        presence_array[d][0].end_minute = PRESENCE_NONE;
 
-        presence_array[d][1].start_hour = 99;
-        presence_array[d][1].start_minute = 99;
-        presence_array[d][1].end_hour = 99;
-        presence_array[d][1].end_minute = 99;
+        presence_array[d][1].start_hour = PRESENCE_NONE;
+        presence_array[d][1].start_minute = PRESENCE_NONE;
+        presence_array[d][1].end_hour = PRESENCE_NONE;
+        presence_array[d][1].end_minute = PRESENCE_NONE;
     }
 }
 
@@ -145,7 +150,7 @@ void set_presence_array_from_string(const char* data)
                     return;
                 }
 
-                if(value < 0 || value > 60) {
+                if(value < 0 || (value > 60 && value != PRESENCE_NONE)) {
                     return;
                 }
 
