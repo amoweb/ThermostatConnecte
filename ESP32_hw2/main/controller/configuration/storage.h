@@ -26,7 +26,9 @@ void set_temperature(double temperature);
 
 /**
  * Read current temperature
- * Implement a min filter over a sliding window.
+ * Implement a median filter over a sliding window of five valid measurements.
+ * Radio copies received less than two minutes after an accepted measurement
+ * are ignored.
  * @param[out] temperature
  */
 void get_temperature(double* temperature);

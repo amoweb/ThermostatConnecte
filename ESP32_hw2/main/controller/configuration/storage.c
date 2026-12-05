@@ -4,25 +4,22 @@
 #include "storage.h"
 #include <stdbool.h>
 #include <string.h>
+#include <math.h>
 
 static time_t timestamp_offset_seconds = 0;
 static time_t initial_time_seconds = 0;
 static double target_temp_presence = 19;
 static double target_temp_absence = 17;
 #define TEMPERATURE_ARRAY_SIZE 5
+#define TEMPERATURE_VALID_MIN -40.0
+#define TEMPERATURE_VALID_MAX 60.0
+#define TEMPERATURE_MEASUREMENT_PERIOD_SECONDS (4 * 60)
+#define TEMPERATURE_DUPLICATE_WINDOW_SECONDS (TEMPERATURE_MEASUREMENT_PERIOD_SECONDS / 2)
+
 static double current_temperature[TEMPERATURE_ARRAY_SIZE];
-static uint16_t current_temperature_write_pointer = TEMPERATURE_ARRAY_SIZE;
-
-static void current_temperature_init()
-{
-    for (uint16_t i = 1; i < TEMPERATURE_ARRAY_SIZE; i++)
-    {
-        current_temperature[i] = 999;
-    }
-
-    current_temperature[0] = target_temp_presence;
-    current_temperature_write_pointer = 0; // on va en premier écraser la valeur initiale target_temp_presence
-}
+static uint16_t current_temperature_write_pointer;
+static uint16_t current_temperature_count;
+static time_t last_temperature_timestamp;
 
 void set_temperature_target(double presence, double absence)
 {
@@ -51,12 +48,32 @@ static void current_temperature_add(double temperature)
     }
 }
 
-static double current_temperature_median()
+void set_temperature(double temperature)
 {
-    if(current_temperature_count == 0) {
-        return target_temp_presence;
+    if(!isfinite(temperature) || temperature < TEMPERATURE_VALID_MIN
+            || temperature > TEMPERATURE_VALID_MAX) {
+        return;
     }
 
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    if(current_temperature_count > 0
+            && ts.tv_sec - last_temperature_timestamp < TEMPERATURE_DUPLICATE_WINDOW_SECONDS) {
+        return;
+    }
+
+    last_temperature_timestamp = ts.tv_sec;
+    current_temperature_add(temperature);
+}
+
+void get_temperature(double* temperature)
+{
+    if(current_temperature_count == 0) {
+        *temperature = target_temp_presence;
+        return;
+    }
+
+    // Median of temperatures
     double sorted[TEMPERATURE_ARRAY_SIZE];
     for(uint16_t i = 0; i < current_temperature_count; i++) {
         sorted[i] = current_temperature[i];
@@ -74,56 +91,10 @@ static double current_temperature_median()
 
     const uint16_t middle = current_temperature_count / 2;
     if(current_temperature_count % 2 == 0) {
-        return (sorted[middle - 1] + sorted[middle]) / 2.0;
+        *temperature = (sorted[middle - 1] + sorted[middle]) / 2.0;
+    } else {
+        *temperature = sorted[middle];
     }
-    return sorted[middle];
-}
-
-void set_temperature(double temperature)
-{
-    if(!isfinite(temperature) || temperature < TEMPERATURE_VALID_MIN
-            || temperature > TEMPERATURE_VALID_MAX) {
-        return;
-    }
-
-    if(current_temperature_count == 0) {
-        current_temperature_add(temperature);
-        return;
-    }
-
-    const double reference = current_temperature_median();
-    if(fabs(temperature - reference) <= TEMPERATURE_MAX_JUMP) {
-        pending_temperature_valid = false;
-        current_temperature_add(temperature);
-        return;
-    }
-
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-
-    if(pending_temperature_valid
-            && fabs(temperature - pending_temperature) <= TEMPERATURE_MAX_JUMP) {
-        if(ts.tv_sec - pending_temperature_timestamp < TEMPERATURE_CONFIRMATION_DELAY_SECONDS) {
-            return;
-        }
-
-        // Confirmed persistent jump: discard obsolete temperatures.
-        current_temperature_write_pointer = 0;
-        current_temperature_count = 0;
-        pending_temperature_valid = false;
-        current_temperature_add(temperature);
-        return;
-    }
-
-    // Keep the first suspect value, but do not let a radio burst confirm it.
-    pending_temperature = temperature;
-    pending_temperature_timestamp = ts.tv_sec;
-    pending_temperature_valid = true;
-}
-
-void get_temperature(double* temperature)
-{
-    *temperature = current_temperature_median();
 }
 
 /*
