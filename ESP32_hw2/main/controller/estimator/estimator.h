@@ -18,7 +18,10 @@
     - Enregistre un premier point (température1, temps1) lorsque la chauffe démarre (front montant heat)
     - Enregistre le dernier point (température2, temps2) lorsque la chauffe s'arrête (front descendant heat)
     - Calcul la pente uniquement si la (temperature2 - temperature1) > 1°C
-    - Le résultat est la moyenne des deux dernières estimations.
+      et si la durée du cycle est strictement positive.
+    - Le résultat est la deuxième plus petite pente parmi les cinq dernières
+      estimations valides, afin d'ignorer un seul cycle anormalement lent.
+      Avec moins de trois mesures, la plus petite pente est conservée.
  */
 
 void estimator_init();

@@ -7,6 +7,7 @@
 struct estimator {
     double slopeHistory[SLOPE_HISTORY_LENGTH];
     unsigned int slopeHistoryIndex;
+    unsigned int slopeHistoryCount;
 
     double temperature1;
     struct time time1;
@@ -22,14 +23,12 @@ static struct estimator p_;
 static int min_temperature_delta = 1;
 static double slope_min = 0.3;
 static double slope_max = 4;
+static double slope_default = 0.6;
 
 void estimator_init()
 {
-    for(int i = 0; i < SLOPE_HISTORY_LENGTH; i++) {
-        p_.slopeHistory[i] = slope_max;
-    }
-
     p_.slopeHistoryIndex = 0;
+    p_.slopeHistoryCount = 0;
 
     p_.time1.day = 0;
     p_.time1.hour = 0;
@@ -61,13 +60,16 @@ void estimator_step(double temperature, bool heat, struct time currentTime)
 
         double delta_temperature = p_.temperature2 - p_.temperature1;
 
-        if(delta_temperature >= min_temperature_delta) {
+        if(delta_minute > 0 && delta_temperature >= min_temperature_delta) {
             double slope = delta_temperature / (delta_minute / 60.0);
             printf("Estimator: %.2f degree/hour\n", slope);
     
             p_.slopeHistory[p_.slopeHistoryIndex] = slope;
 
             p_.slopeHistoryIndex = (p_.slopeHistoryIndex + 1) % SLOPE_HISTORY_LENGTH;
+            if(p_.slopeHistoryCount < SLOPE_HISTORY_LENGTH) {
+                p_.slopeHistoryCount++;
+            }
         }
     }
 
@@ -76,14 +78,29 @@ void estimator_step(double temperature, bool heat, struct time currentTime)
 
 double estimator_get_slope()
 {
-    double s = slope_max;
+    if(p_.slopeHistoryCount == 0) {
+        return slope_default;
+    }
 
-    // Compute sliding min over history
-    for(int i = 0; i < SLOPE_HISTORY_LENGTH; i++) {
-        if(p_.slopeHistory[i] < s) {
-            s = p_.slopeHistory[i];
+    double sorted[SLOPE_HISTORY_LENGTH];
+    for(unsigned int i = 0; i < p_.slopeHistoryCount; i++) {
+        sorted[i] = p_.slopeHistory[i];
+    }
+
+    // Sort the measured slopes to reject one extreme cycle.
+    for(unsigned int i = 0; i < p_.slopeHistoryCount; i++) {
+        for(unsigned int j = i + 1; j < p_.slopeHistoryCount; j++) {
+            if(sorted[j] < sorted[i]) {
+                double tmp = sorted[i];
+                sorted[i] = sorted[j];
+                sorted[j] = tmp;
+            }
         }
     }
+
+    // Stay conservative with fewer than three measurements.
+    // With enough history, use the second-smallest slope.
+    double s = (p_.slopeHistoryCount < 3) ? sorted[0] : sorted[1];
 
     // Clipping
     if(s < slope_min) {
@@ -102,6 +119,13 @@ void estimator_test()
     struct time t;
     double slope;
 
+    slope = estimator_get_slope();
+    if(slope != slope_default) {
+        printf("FAIL initial\n");
+        while(true)
+            ;
+    }
+
     t.day = 0; t.hour = 1; t.minute = 0;
     estimator_step(17, true, t);
 
@@ -116,6 +140,11 @@ void estimator_test()
             ;
     }
 
+    // A zero-duration cycle must not alter the partially-filled history.
+    t.day = 0; t.hour = 2; t.minute = 30;
+    estimator_step(17, true, t);
+    estimator_step(19, false, t);
+
     t.day = 0; t.hour = 4; t.minute = 0;
     estimator_step(18, true, t);
 
@@ -129,7 +158,51 @@ void estimator_test()
         while(true)
             ;
     }
-    
+
+    // Third measurement: the second-smallest of 2, 4 and 3 is 3.
+    t.day = 0; t.hour = 6; t.minute = 0;
+    estimator_step(17, true, t);
+
+    t.day = 0; t.hour = 7; t.minute = 0;
+    estimator_step(20, false, t);
+
+    slope = estimator_get_slope();
+    printf("slope 3 = %f\n", slope);
+    if(slope != 3) {
+        printf("FAIL 3\n");
+        while(true)
+            ;
+    }
+
+    // One slow cycle is rejected: the second-smallest of 2, 4, 3 and 0.5 is 2.
+    t.day = 0; t.hour = 8; t.minute = 0;
+    estimator_step(16, true, t);
+
+    t.day = 0; t.hour = 12; t.minute = 0;
+    estimator_step(18, false, t);
+
+    slope = estimator_get_slope();
+    printf("slope 4 = %f\n", slope);
+    if(slope != 2) {
+        printf("FAIL 4\n");
+        while(true)
+            ;
+    }
+
+    // Two slow cycles are significant: the second-smallest is now 1.
+    t.day = 0; t.hour = 14; t.minute = 0;
+    estimator_step(17, true, t);
+
+    t.day = 0; t.hour = 16; t.minute = 0;
+    estimator_step(19, false, t);
+
+    slope = estimator_get_slope();
+    printf("slope 5 = %f\n", slope);
+    if(slope != 1) {
+        printf("FAIL 5\n");
+        while(true)
+            ;
+    }
 
     printf("Test OK\n");
 }

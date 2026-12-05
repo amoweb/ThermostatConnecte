@@ -41,33 +41,89 @@ void get_temperature_target(double* presence, double* absence)
 }
 
 
-void set_temperature(double temperature)
+static void current_temperature_add(double temperature)
 {
-    if (current_temperature_write_pointer >= TEMPERATURE_ARRAY_SIZE)
-    {
-        current_temperature_init();
-    }
     current_temperature[current_temperature_write_pointer] = temperature;
     current_temperature_write_pointer =
         (current_temperature_write_pointer + 1) % TEMPERATURE_ARRAY_SIZE;
+    if(current_temperature_count < TEMPERATURE_ARRAY_SIZE) {
+        current_temperature_count++;
+    }
+}
+
+static double current_temperature_median()
+{
+    if(current_temperature_count == 0) {
+        return target_temp_presence;
+    }
+
+    double sorted[TEMPERATURE_ARRAY_SIZE];
+    for(uint16_t i = 0; i < current_temperature_count; i++) {
+        sorted[i] = current_temperature[i];
+    }
+
+    for(uint16_t i = 0; i < current_temperature_count; i++) {
+        for(uint16_t j = i + 1; j < current_temperature_count; j++) {
+            if(sorted[j] < sorted[i]) {
+                double tmp = sorted[i];
+                sorted[i] = sorted[j];
+                sorted[j] = tmp;
+            }
+        }
+    }
+
+    const uint16_t middle = current_temperature_count / 2;
+    if(current_temperature_count % 2 == 0) {
+        return (sorted[middle - 1] + sorted[middle]) / 2.0;
+    }
+    return sorted[middle];
+}
+
+void set_temperature(double temperature)
+{
+    if(!isfinite(temperature) || temperature < TEMPERATURE_VALID_MIN
+            || temperature > TEMPERATURE_VALID_MAX) {
+        return;
+    }
+
+    if(current_temperature_count == 0) {
+        current_temperature_add(temperature);
+        return;
+    }
+
+    const double reference = current_temperature_median();
+    if(fabs(temperature - reference) <= TEMPERATURE_MAX_JUMP) {
+        pending_temperature_valid = false;
+        current_temperature_add(temperature);
+        return;
+    }
+
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+
+    if(pending_temperature_valid
+            && fabs(temperature - pending_temperature) <= TEMPERATURE_MAX_JUMP) {
+        if(ts.tv_sec - pending_temperature_timestamp < TEMPERATURE_CONFIRMATION_DELAY_SECONDS) {
+            return;
+        }
+
+        // Confirmed persistent jump: discard obsolete temperatures.
+        current_temperature_write_pointer = 0;
+        current_temperature_count = 0;
+        pending_temperature_valid = false;
+        current_temperature_add(temperature);
+        return;
+    }
+
+    // Keep the first suspect value, but do not let a radio burst confirm it.
+    pending_temperature = temperature;
+    pending_temperature_timestamp = ts.tv_sec;
+    pending_temperature_valid = true;
 }
 
 void get_temperature(double* temperature)
 {
-    if (current_temperature_write_pointer >= TEMPERATURE_ARRAY_SIZE)
-    {
-        current_temperature_init();
-    }
-
-    // min-filter
-    *temperature = current_temperature[0];
-    for (uint16_t i = 1; i < TEMPERATURE_ARRAY_SIZE; i++)
-    {
-        if (current_temperature[i] < *temperature)
-        {
-            *temperature = current_temperature[i];
-        }
-    }
+    *temperature = current_temperature_median();
 }
 
 /*
