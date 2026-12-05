@@ -622,7 +622,7 @@ void app_main()
 
         // Upload les statistiques
 #if CONFIG_DATA_UPLOADER_ENABLED
-    const unsigned int durationSinceLastUploadMinutes = time_duration_minute(t, lastUpload);
+    const unsigned int durationSinceLastUploadMinutes = time_duration_minute(lastUpload, t);
     if (durationSinceLastUploadMinutes > 20)
     {
         upload_data();
