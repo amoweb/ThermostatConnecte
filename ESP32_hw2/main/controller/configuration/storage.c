@@ -355,7 +355,7 @@ struct time presence_get_next_end(struct time currentTime)
     // Limitation: only works if presence_array[day] is sorted.
     for(int i = 0; i < 2; i++) {
         presence_s p = presence_array[currentTime.day][i];
-        unsigned int tpresence = p.end_hour*60 + p.end_hour;
+        unsigned int tpresence = p.end_hour*60 + p.end_minute;
 
         if(tpresence > tcurrent) {
             currentTime.hour = p.end_hour;
